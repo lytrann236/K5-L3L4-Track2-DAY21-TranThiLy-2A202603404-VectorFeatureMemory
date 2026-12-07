@@ -118,16 +118,20 @@ Bảng Phần C (`results/branch.csv`, k = 10, `ef_search` = 40, 300 truy vấn 
 
 ## Phần D: cuộc đua giờ cao điểm
 
-Dòng leaderboard tốt nhất (`results/leaderboard.csv`) và `results/race-*.json` tương ứng: _(điền)_
+Dòng leaderboard tốt nhất (`results/leaderboard.csv`) và `results/race-*.json` tương ứng: lượt race 1/3, `results/race-hv2a202603404-qd-int8-20261207-171409.json`.
 
-`insert_lag_p99_s`: _(điền)_ · `erasure_lag_p99_s`: _(điền)_ · `write_ratio`: _(điền)_
+| team | engine | build (`--opt`) | `--set` | QPS | p99 (ms) | recall | ghosts | lỗi | `slo_met` |
+|---|---|---|---|---:|---:|---:|---:|---:|---|
+| hv2a202603404 | `qd-int8` | mặc định (`""`) | `ef=128` | 4 593,6 | 9,1 | 0,9737 | 0 | 0 | True |
+
+`insert_lag_p99_s`: 0,103 s · `erasure_lag_p99_s`: 0,097 s · `write_ratio`: 0,996
 
 Năm câu giải thích, mỗi câu dẫn số đo Phần A–C:
-1. _(điền)_
-2. _(điền)_
-3. _(điền)_
-4. _(điền)_
-5. _(điền)_
+1. **Vì sao chọn cấu hình này.** Trước khi race, em dượt 7 lượt `churn` ở 16 client (`results/churn-*.json`). `qd-int8 ef=128` cho 4 607,4 QPS, ngang `ef=64` (4 039,2–4 764,2 QPS qua 3 lượt), nhưng recall sau churn đạt 0,9699, dư khoảng 0,07 so với ngưỡng, p99 8,39 ms và insert lag p99 0,098 s đều cách xa ngưỡng 25 ms và 2 s. Lượt race lặp lại đúng bức tranh đó (recall 0,9737, p99 9,1 ms, lag 0,103 s), nên cấu hình có khoảng an toàn ở cả 6 điều kiện khi giảng viên chạy lại trên máy khác.
+2. **Vì sao vẫn đạt p99 ở 16 client.** Theo A3 (`results/ramp.csv`), Postgres HNSW ở 16 client đã qua đầu gối, CPU 3,83/4 lõi và p99 13,41 ms dù chỉ đọc. Qdrant duyệt đồ thị trên bản nén int8 rồi mới chấm lại bằng vector gốc (B1), nên ở 8 client chỉ dùng 1,8–2,5 lõi. Khi dượt `ef=128` ở 16 client có thêm ghi và xoá, nó vẫn chỉ dùng 3,24 lõi, nên hàng đợi không dồn và đuôi p99 thấp. Insert lag thấp (khoảng 0,1 s) vì điểm mới được ghi vào segment chưa đánh index và vẫn tìm thấy ngay bằng quét trực tiếp, sau đó optimizer mới gộp vào HNSW (`live_rows` 97 339 so với `indexed` 95 000 trong `stats_after` của churn).
+3. **Vì sao không chọn Postgres.** Kết quả dượt: `pg-vchordrq probes=20` có p99 26,11 ms, trượt SLO, vì CPU kẹt ở 3,93/4 lõi. `pg-hnsw ef_search=40` đạt nhưng chỉ 2 911,5 QPS và insert lag p99 0,898 s, gấp khoảng 9 lần Qdrant, vì mỗi insert phải chèn nút vào đồ thị trong lúc tranh CPU với 16 client (3,88/4 lõi). `pg-hnsw ef_search=20` cho 4 353,0 QPS nhưng recall sau churn chỉ 0,9031, sát ngưỡng 0,90.
+4. **Vì sao không chọn `ef` nhỏ hơn.** Theo B2, QPS của cùng một điểm dao động khoảng 21% giữa các lần chạy, nên chênh lệch QPS giữa `ef=64` và `ef=128` khi dượt là nhiễu, không phải khác biệt thật. Trong khi đó recall sau churn của `ef=64` chỉ 0,9506–0,9537, còn `ef=128` là 0,9699. Ở B1, `ef=32` vừa đạt 0,9001. Đề dặn không chọn cấu hình sát ngưỡng vì thứ hạng lấy từ lượt chạy lại trên máy khác, nên em đổi lấy khoảng an toàn recall mà gần như không mất QPS.
+5. **Rủi ro còn lại và giới hạn.** Trong 4 lượt dượt Qdrant có 1 lỗi gRPC (`Exception deserializing response`, 1 trong 285 851 truy vấn). Lỗi này không phụ thuộc `ef` và có thể rơi vào lượt chạy lại, nhưng luật chấm cho chạy lại thêm một lần. Benchmark là closed loop nên đuôi thực tế dưới luồng giao dịch open loop sẽ tệ hơn số đo (A3). Lượt đua không đo cô lập chi nhánh: theo C5, Qdrant không có RLS, nên khi triển khai phải có gateway lấy `branch_id` từ JWT, tự chèn filter, và chặn truy cập trực tiếp vào Qdrant.
 
 ## Phần E: memo kiến trúc cho hội đồng rủi ro (tối đa 1 trang)
 
