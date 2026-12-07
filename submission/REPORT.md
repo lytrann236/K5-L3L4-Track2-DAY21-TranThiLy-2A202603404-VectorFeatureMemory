@@ -1,93 +1,84 @@
-# Báo cáo Lab 21: tra giao dịch tương tự trong luồng phê duyệt thẻ
+# Báo cáo Day 16 · Triển khai chatbot trên cloud
 
-Họ tên: _(điền)_ · MSSV: _(điền)_ · Mã học viên (`--team`): _(điền)_
+## Lượt chạy
 
-Máy đo: CPU _(điền)_, số lõi _(điền)_, RAM _(điền)_, hệ điều hành _(điền)_, compose dùng (`compose.yaml` hay thêm `compose.small.yaml`): _(điền)_
+| Trường | Giá trị |
+| --- | --- |
+| Họ tên và MSSV | Trần Thị Lý · 2A202603404 |
+| Cloud và cách triển khai | AWS · CLI (`./aws/lab.sh`, CloudFormation + ECR + ECS Fargate + CloudWatch + Secrets Manager) |
+| Tên lab và Region | `day16-2a202603404` · `ap-southeast-2` (Sydney) |
+| Release, provider và model | `v1` · `gemini` · `gemini-3.1-flash-lite` |
+| Image digest | `sha256:7986fadd51f3515ebd7ce8bc05683e6adbaeb9c6a48e7892ab343bc3e907f5dd` |
 
-Quy ước: mọi con số phải có trong `results/`. Ghi đường dẫn tệp và dòng (hoặc tham số) sau mỗi số. 3–5 trang, memo Phần E tối đa 1 trang.
+## Deploy và kiểm chứng API
 
-## Phần A: ngân sách SLO
+Lệnh: `./aws/lab.sh deploy v1`
 
-**A1.** Bảng chia ngân sách 100 ms:
+```text
+Successfully created/updated stack - day16-2a202603404
+Deployed v1 (sha256:7986fadd51f3515ebd7ce8bc05683e6adbaeb9c6a48e7892ab343bc3e907f5dd). Run aws/lab.sh endpoint to get the task URL.
+```
 
-| Bước trong luồng phê duyệt | Ước lượng (ms) | Lý do |
-|---|---:|---|
-| _(điền)_ | _(điền)_ | _(điền)_ |
-| Tra vector | ≤ 25 (p99) | _(điền)_ |
+Endpoint: `http://16.179.121.219:8080` (public IP của task Fargate, chỉ mở cho IP của em).
 
-Vì sao SLO đặt trên p99 chứ không phải trung bình: _(điền)_
+Lệnh: `./aws/lab.sh verify`
 
-**A2.** p50 và p99 của exact search trên PaySim (`results/fraud.csv`, dòng `index=none`): _(điền)_. Có cần ANN ở quy mô này không, và từ quy mô nào thì bắt buộc: _(điền)_
+```text
+DAY16_SMOKE {"status": "ok", "version": "v1", "model": "gemini-3.1-flash-lite", "provider": "gemini", "request_id": "8c089cd9df764e0badd35416f59849ab", "reply": "Theo ghi chú Day 16, các bước triển khai chatbot trên AWS bao gồm:\n\n1.  **ECR (Elastic Container Registry):** Lưu trữ Docker image của chatbot.\n2.  **ECS (Elastic Container Service):** Cấu hình và điều phối service cho chatbot.\n3.  **Fargate:** Cung cấp hạ tầng tính toán (serverless compute) để chạy container.\n4.  **CloudWatch:** Thu thập và giám sát logs từ chatbot."}
+```
 
-**A3.** Đầu gối trong `results/ramp.csv` và `results/ramp.png`: _(điền)_. Kiểm `L=X*R` so với `conc`: _(điền)_. Số replica cho 2 000 TPS giờ cao điểm, kèm cách tính: _(điền)_
+- Health (`/healthz`): `status: ok`
+- Release / provider / model từ `/version`: `v1` / `gemini` / `gemini-3.1-flash-lite`
+- `/chat` trả lời thật từ model, `request_id = 8c089cd9df764e0badd35416f59849ab`
 
-## Phần B: index và đánh đổi
+## Đối chiếu log
 
-**B1.** Bảng cấu hình (ít nhất 3, tính cả `pg-hnsw`, có ít nhất 1 Postgres không phải HNSW float32 và 1 Qdrant có nén). Kèm `results/pareto.png`.
+Lệnh: `./aws/lab.sh logs` (CloudWatch log group `/ecs/day16-2a202603404`)
 
-| engine | `--opt` | build (s) | dung lượng (MB) | RAM (MB) | `--set` rẻ nhất đạt recall ≥ 0,90 | recall | QPS |
-|---|---|---:|---:|---:|---|---:|---:|
-| _(điền)_ | _(điền)_ | _(điền)_ | _(điền)_ | _(điền)_ | _(điền)_ | _(điền)_ | _(điền)_ |
+```text
+2026-11-30T16:14:46.175000+00:00 ecs/chatbot/7100b78621fb48ca973decbff9d2c430 INFO:     59.153.224.68:16375 - "GET /healthz HTTP/1.1" 200 OK
+2026-11-30T16:14:46.653000+00:00 ecs/chatbot/7100b78621fb48ca973decbff9d2c430 INFO:     59.153.224.68:9545 - "GET /version HTTP/1.1" 200 OK
+2026-11-30T16:14:50.964000+00:00 ecs/chatbot/7100b78621fb48ca973decbff9d2c430 INFO:     chat_ok request_id=8c089cd9df764e0badd35416f59849ab version=v1 latency_ms=3747 tool_calls=1
+2026-11-30T16:14:50.964000+00:00 ecs/chatbot/7100b78621fb48ca973decbff9d2c430 INFO:     59.153.224.68:2805 - "POST /chat HTTP/1.1" 200 OK
+```
 
-VectorChord so với HNSW (thời gian build và cái giá phải trả): _(điền)_. `halfvec` giảm dung lượng bao nhiêu, và vì sao QPS có thể tăng: _(điền)_
+- `request_id` trong log **khớp** với `DAY16_SMOKE`: `8c089cd9df764e0badd35416f59849ab`
+- Release: `v1` · `tool_calls=1` · `latency_ms=3747`
 
-**B2.** Ba lần chạy lại cùng một điểm (cấu hình: _(điền)_): QPS _(điền)_, recall _(điền)_. Khác biệt tối thiểu đáng tin giữa hai cấu hình: _(điền)_
+## Danh tính, đường request và secret
 
-**B3.** Bảng PaySim (`results/fraud.csv`):
+- **Ai deploy:** IAM user `day16-admin` (profile CLI `day16`) chạy `./aws/lab.sh`. Script dùng CloudFormation tạo VPC, security group, ECR, ECS cluster, log group, IAM role, rồi build image trên máy em, push lên ECR và cập nhật stack với image digest.
+- **Danh tính lúc chạy (runtime):** ECS task execution role do stack tạo. Role này chỉ được kéo image từ ECR, ghi log vào đúng log group `/ecs/day16-2a202603404` và `secretsmanager:GetSecretValue` trên **đúng ARN** secret của lab. Task definition không gắn task role, nên code trong container không có quyền gọi AWS API.
+- **Đường request:** máy em (IP public `59.153.224.68`) → Internet → Internet Gateway của VPC lab → public IP của task Fargate (`AssignPublicIp: ENABLED`), cổng 8080. Security group chỉ cho phép TCP 8080 từ `STUDENT_CIDR = <IP của em>/32`, các IP khác bị chặn. Không có load balancer.
+- **Key LLM:** lưu trong AWS Secrets Manager, tên `day16/day16-2a202603404/llm-api-key/gemini` (cùng account và Region). Khi task khởi động, ECS dùng execution role đọc secret theo ARN và inject vào biến môi trường `LLM_API_KEY` qua trường `Secrets` của task definition. Key không nằm trong image, trong repo hay trong log.
 
-| index | tham số | recall@k | fill | catch@1% | AUC | p99 (ms) |
-|---|---|---:|---:|---:|---:|---:|
-| _(điền)_ | _(điền)_ | _(điền)_ | _(điền)_ | _(điền)_ | _(điền)_ | _(điền)_ |
+## Dọn tài nguyên
 
-- **B3a.** Cấu hình có `fill` < 1, vì sao, có exception không, metric production nào phát hiện: _(điền)_
-- **B3b.** Mức giảm recall so với mức giảm catch@1% ở (i) `ef_search` nhỏ nhất và (ii) m=4, và cơ chế: _(điền)_
-- **B3c.** Exact so với ANN, và lập luận ở quy mô 100 triệu giao dịch: _(điền)_
-- **B3d.** Độ trôi theo tuần và liên hệ với luật độ tươi: _(điền)_
+Lệnh: `./aws/lab.sh destroy` (lab `day16-2a202603404`, Region `ap-southeast-2`)
 
-## Phần C: lọc theo chi nhánh và RLS
+```text
+cleanup_ok lab=day16-2a202603404
+```
 
-Bảng Phần C (`results/branch.csv`):
+Xóa secret đã tự tạo: `aws secretsmanager delete-secret --region ap-southeast-2 --secret-id "$AWS_LLM_SECRET_ARN"`
 
-| chi nhánh (tỉ lệ) | chế độ | fill | recall | p99 (ms) | `foreign_rows` | `plan` |
-|---|---|---:|---:|---:|---:|---|
-| _(điền)_ | _(điền)_ | _(điền)_ | _(điền)_ | _(điền)_ | _(điền)_ | _(điền)_ |
+```text
+{
+    "ARN": "arn:aws:secretsmanager:ap-southeast-2:************:secret:day16/day16-2a202603404/llm-api-key/gemini-nJUMX6",
+    "Name": "day16/day16-2a202603404/llm-api-key/gemini",
+    "DeletionDate": "2026-12-31T00:42:04.069000+07:00"
+}
+```
 
-- **C1.** Fill kỳ vọng tính tay (`ef_search` × tỉ lệ chi nhánh) so với số đo, và vì sao kiểm thử "0 dòng lạ" chưa đủ: _(điền)_
-- **C2.** Đường planner chọn ở chi nhánh nhỏ nhất, chi phí exact-btree ở chi nhánh 10%, luật chọn đường theo kích thước chi nhánh: _(điền)_
-- **C3.** `iterative-strict` so với `iterative-relaxed`, và vì sao phải sắp xếp lại bên ngoài: _(điền)_
-- **C4.** Kết quả `leak` (`results/leak-*.json`):
+Stack CloudFormation (ECS, ECR images, log group, VPC, IAM role) đã xóa; secret đã lên lịch xóa.
 
-| phép thử | số dòng thấy | dòng chi nhánh khác | ý nghĩa |
-|---|---:|---:|---|
-| _(điền)_ | _(điền)_ | _(điền)_ | _(điền)_ |
+## Phần tự chọn hoặc lỗi còn gặp
 
-  Cách sửa và kiểm thử CI cho từng đường lách trong bốn đường ở docs/GUIDE.md mục 2.4: _(điền)_
-- **C5.** Cơ chế bắt buộc filter `branch_id` cho Qdrant và cái giá của nó: _(điền)_
+**Bước bị chặn: Region `us-east-1`.**
+- Lỗi khi chạy `./aws/lab.sh create-secret` với `AWS_REGION=us-east-1`:
+  `AccessDeniedException ... not authorized to perform: secretsmanager:CreateSecret ... with an explicit deny in a service control policy`
+- Thử `ssm:PutParameter` ở `us-east-1` cũng bị explicit deny bởi cùng SCP.
+- Đã xác minh bằng cách thử ghi một tham số test ở 5 Region: `us-east-1`, `us-west-2`, `ap-southeast-1`, `eu-west-1` bị từ chối; chỉ `ap-southeast-2` được phép. Tài khoản đăng ký theo hình thức mới của AWS (project) bị SCP giới hạn Region.
+- Cách xử lý: chạy toàn bộ lab ở `ap-southeast-2`, giữ nguyên Region từ deploy đến destroy. Không sửa code hay script của lab.
 
-## Phần D: cuộc đua giờ cao điểm
-
-Dòng leaderboard tốt nhất (`results/leaderboard.csv`) và `results/race-*.json` tương ứng: _(điền)_
-
-`insert_lag_p99_s`: _(điền)_ · `erasure_lag_p99_s`: _(điền)_ · `write_ratio`: _(điền)_
-
-Năm câu giải thích, mỗi câu dẫn số đo Phần A–C:
-1. _(điền)_
-2. _(điền)_
-3. _(điền)_
-4. _(điền)_
-5. _(điền)_
-
-## Phần E: memo kiến trúc cho hội đồng rủi ro (tối đa 1 trang)
-
-Lựa chọn (pgvector trong Postgres sẵn có / Qdrant tách riêng / kết hợp): _(điền)_
-
-1. **Số đo** (p99, QPS tại recall ≥ 0,90, catch@1% ở cấu hình chọn, fill ở chi nhánh 1%): _(điền)_
-2. **Cô lập chi nhánh** (cơ chế, đường rò đã kiểm thử, rủi ro còn lại): _(điền)_
-3. **Dữ liệu nhạy cảm và quyền xoá** (dẫn đúng điều, khoản; cơ chế xoá theo `customer_id`; `erasure_lag_p99_s` so với thời hạn; VACUUM và optimizer; khi nào được giữ lại hồ sơ và vector nằm ở đâu): _(điền)_
-4. **Vận hành theo TT 09/2020** (cấp độ hệ thống, loại thông tin và mã hoá khi lưu, sao lưu và khôi phục, log, tài khoản dịch vụ; thêm một hệ thống thì phải làm thêm gì): _(điền)_
-5. **Rollback** (cách quay lại và thời gian): _(điền)_
-6. **Giới hạn của bằng chứng**: _(điền)_
-
-## Ghi chú dùng AI
-
-Công cụ đã dùng, dùng vào việc gì, phần nào bạn tự kiểm lại bằng số đo: _(điền)_
+**IP thay đổi giữa chừng:** lần `verify` đầu báo `URLError` (timeout) vì IP public của em đổi so với `STUDENT_CIDR` ban đầu. Em cập nhật `STUDENT_CIDR` theo IP mới và chạy lại `./aws/lab.sh deploy v1` (chỉ cập nhật security group, image digest giữ nguyên), sau đó `verify` thành công.
